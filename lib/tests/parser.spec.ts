@@ -237,6 +237,64 @@ describe('Parser v2', () => {
         })
     })
 
+    describe('end tokens at EOF', () => {
+        const quoted = new Node({
+            name: 'quoted',
+            start: { token: '"', omit: true },
+            end: { token: '"', omit: true },
+        })
+        const pair = new Node({
+            name: 'pair',
+            start: { token: /(?<key>\w+)\s*=\s*/, omit: true },
+            end: { token: /\n|$/, omit: true },
+            recognizes: [quoted],
+            data: { key: '' },
+        })
+        const root = new Node({ name: 'root', recognizes: [pair] })
+
+        it('should close a pair when its last child consumes the final character', () => {
+            const source = 'name = "Alice"\nage = "30"'
+            const pairs = children(parse(root, source))
+            expect(pairs.map(p => p.data.key)).toEqual(['name', 'age'])
+            expect(textContent(children(pairs[1])[0])).toBe('30')
+            expect(pairs[1].end).toEqual({ offset: source.length, line: 2, column: 11 })
+        })
+
+        it('should close an empty pair immediately after its start token', () => {
+            const [empty] = children(parse(root, 'age = '))
+            expect(empty.content).toEqual([])
+            expect(empty.end.offset).toBe(6)
+        })
+
+        it('should still reject an unclosed quote at EOF', () => {
+            expect(() => parse(root, 'age = "')).toThrow(/Unclosed node "quoted"/)
+        })
+
+        it('should skip escaped empty end tokens at EOF', () => {
+            for (const token of ['', () => '']) {
+                const escaped = new Node({ name: 'escaped', start: '\\', end: { token, backslash: true } })
+                const source = new Node({ recognizes: [escaped] })
+                expect(() => parse(source, '\\')).toThrow(/Unclosed node "escaped"/)
+            }
+        })
+
+        it('should match a dynamic end token after an auto-closed child without opening new children', () => {
+            const child = new Node({ start: '[', eofClose: true })
+            const unexpected = new Node({ start: /$/ }).onOpen(() => {
+                throw new Error('Unexpected child at EOF')
+            })
+            const outer = new Node({
+                start: '{',
+                end: () => /(?<end>$)/,
+                data: { end: 'unmatched' },
+                recognizes: [child, unexpected],
+            })
+            const [parsed] = children(parse(new Node({ recognizes: [outer] }), '{['))
+            expect(parsed.data.end).toBe('')
+            expect(children(parsed)).toHaveLength(1)
+        })
+    })
+
     describe('error handling', () => {
         it('should throw on unclosed nodes', () => {
             const block = new Node({
