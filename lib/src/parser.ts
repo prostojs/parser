@@ -125,29 +125,30 @@ export function parse<T>(rootNode: Node<T>, source: string): ParsedNode<T> {
   const stack: ParsedNode[] = []
   let cur: ParsedNode = root
 
-  while (pos < len) {
+  // A child or start token can consume the last character. Its enclosing
+  // node may still have a zero-width end token to match at EOF.
+  while (pos < len || stack.length > 0) {
     const hit = findClosest(cur, source, pos, len, cache)
-
-    if (!hit) {
-      appendContent(cur, source, pos, len)
-      advanceTo(len)
-      break
+    const next = hit?.index ?? len
+    if (next > pos) {
+      appendContent(cur, source, pos, next)
+      advanceTo(next)
     }
 
-    if (hit.index > pos) {
-      appendContent(cur, source, pos, hit.index)
-      advanceTo(hit.index)
-    }
-
-    if (hit.entry.isEnd) {
-      if (!hit.entry.omit && !hit.entry.eject) appendRaw(cur, hit.text)
-
-      const endOff = hit.entry.eject ? hit.index : hit.end
-      advanceTo(endOff)
+    if (!hit || hit.entry.isEnd) {
+      if (hit) {
+        if (!hit.entry.omit && !hit.entry.eject) appendRaw(cur, hit.text)
+        advanceTo(hit.entry.eject ? hit.index : hit.end)
+      } else {
+        if (stack.length === 0) break
+        if (!cur.node.eofClose) {
+          throw new ParseError(`Unclosed node "${cur.node.name}" at ${line}:${col}`, source, pos)
+        }
+      }
       cur.end = { offset: pos, line, column: col }
 
       // Auto-map named groups
-      if (hit.groups) mapGroups(hit.groups, cur.data)
+      if (hit?.groups) mapGroups(hit.groups, cur.data)
 
       // Auto-collect text content into data field
       if (cur.node.mapContent) {
@@ -159,7 +160,7 @@ export function parse<T>(rootNode: Node<T>, source: string): ParsedNode<T> {
       }
 
       if (cur.node.hooks.onClose) {
-        cur.node.hooks.onClose(cur, hit.groups ? { text: hit.text, groups: hit.groups } : null)
+        cur.node.hooks.onClose(cur, hit?.groups ? { text: hit.text, groups: hit.groups } : null)
       }
 
       if (stack.length === 0) break
@@ -196,26 +197,6 @@ export function parse<T>(rootNode: Node<T>, source: string): ParsedNode<T> {
       stack.push(cur)
       cur = child
     }
-  }
-
-  // Unclosed nodes
-  while (stack.length > 0) {
-    if (!cur.node.eofClose) {
-      throw new ParseError(`Unclosed node "${cur.node.name}" at ${line}:${col}`, source, pos)
-    }
-    cur.end = { offset: pos, line, column: col }
-    if (cur.node.mapContent) {
-      let text = ''
-      for (const c of cur.content) {
-        if (typeof c === 'string') text += c
-      }
-      ;(cur.data as any)[cur.node.mapContent] = text
-    }
-    cur.node.hooks.onClose?.(cur, null)
-    const parent = stack.pop()!
-    parent.content.push(cur)
-    parent.node.hooks.onChild?.(cur, parent)
-    cur = parent
   }
 
   cur.end = { offset: pos, line, column: col }
@@ -286,9 +267,10 @@ function findClosest(
   const cfg = getConfig(cur.node)
   let best: Hit | null = null
 
-  // Static tokens with caching
+  // End tokens come first in both lists. At EOF we can only close nodes.
   for (let i = 0, n = cfg.statics.length; i < n; i++) {
     const entry = cfg.statics[i]
+    if (pos === len && !entry.isEnd) break
     let hit = cache.get(entry)
 
     // Cache miss or stale
@@ -310,6 +292,7 @@ function findClosest(
     const ctx: MatchContext = { node: cur, parent: cur.parent, source, pos }
     for (let i = 0, n = cfg.dynamics.length; i < n; i++) {
       const dyn = cfg.dynamics[i]
+      if (pos === len && !dyn.isEnd) break
       const resolved = dyn.tokenFn(ctx)
       const hit = searchDynamic(resolved, dyn, source, pos, len)
       if (!hit) continue
@@ -323,11 +306,13 @@ function findClosest(
   return best
 }
 
-function searchStatic(entry: TokenEntry, source: string, pos: number, _len: number): Hit | null {
+function searchStatic(entry: TokenEntry, source: string, pos: number, len: number): Hit | null {
   if (entry.literal !== null) {
     let idx = source.indexOf(entry.literal, pos)
     if (entry.backslash) {
       while (idx > 0 && source.charCodeAt(idx - 1) === 92) {
+        // indexOf('', len + 1) would return len again.
+        if (idx === len) return null
         idx = source.indexOf(entry.literal, idx + 1)
       }
     }
@@ -354,7 +339,7 @@ function searchDynamic(
   dyn: DynamicTokenDef,
   source: string,
   pos: number,
-  _len: number,
+  len: number,
 ): Hit | null {
   // Create a temporary entry-like for the hit
   const tmpEntry: TokenEntry = {
@@ -371,6 +356,7 @@ function searchDynamic(
     let idx = source.indexOf(tmpEntry.literal, pos)
     if (tmpEntry.backslash) {
       while (idx > 0 && source.charCodeAt(idx - 1) === 92) {
+        if (idx === len) return null
         idx = source.indexOf(tmpEntry.literal, idx + 1)
       }
     }

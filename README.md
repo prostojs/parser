@@ -30,7 +30,7 @@ npm install @prostojs/parser
 Every parser is a tree of **Nodes**. Each node knows how to start, how to end, and what it can contain:
 
 ```ts
-import { Node, parse } from '@prostojs/parser'
+import { Node, parse, textContent } from '@prostojs/parser'
 
 // A string: starts with a quote, ends with the same quote
 const string = new Node<{ quote: string }>({
@@ -47,14 +47,18 @@ const pair = new Node<{ key: string; value: string }>({
   end: { token: /\n|$/, omit: true },
   recognizes: [string],
   data: { key: '', value: '' },
-  mapContent: 'value',
+}).onClose(pair => {
+  // Quoted text lives in a child node. Unquoted text belongs to the pair.
+  pair.data.value = pair.content
+    .map(part => typeof part === 'string' ? part : textContent(part))
+    .join('')
 })
 
 // Root: contains pairs, closes at EOF
 const root = new Node({ name: 'root', eofClose: true, recognizes: [pair] })
 
 const result = parse(root, 'name = "Alice"\nage = "30"')
-// result.content → [ParsedNode{key:'name', value:'Alice'}, ...]
+// Each pair's data → { key: 'name', value: 'Alice' }, { key: 'age', value: '30' }
 ```
 
 That's a working config file parser. No grammar files, no build step, no code generation.

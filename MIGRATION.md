@@ -424,7 +424,11 @@ const pair = new Node<{ key: string; value: string }>({
   end: { token: /\n|$/, omit: true },
   recognizes: [string],
   data: { key: '', value: '' },
-  mapContent: 'value',
+}).onClose(pair => {
+  // Quoted text lives in a child node. Unquoted text belongs to the pair.
+  pair.data.value = pair.content
+    .map(part => typeof part === 'string' ? part : textContent(part))
+    .join('')
 })
 
 const root = new Node({
