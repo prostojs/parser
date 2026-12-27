@@ -1,3 +1,12 @@
+## [0.6.1](https://github.com/prostojs/parser/compare/v0.6.0...v0.6.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **parser:** match zero-width end tokens at EOF ([edd2377](https://github.com/prostojs/parser/commit/edd237716c0c82150edd4968a15f6ed48c2735bd))
+
+
+
 # [0.6.0](https://github.com/prostojs/parser/compare/v0.5.11...v0.6.0) (2026-03-05)
 
 
